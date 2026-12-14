@@ -1,0 +1,82 @@
+# ==============================================================================
+# VentriCal - .gitignore
+# ==============================================================================
+
+# --- Datasets & Large Archives (GitHub rejects files > 100 MB) ---
+*.zip
+*.tar
+*.tar.gz
+*.rar
+*.7z
+data/
+datasets/
+
+# --- Model Checkpoints & Duplicate Exports ---
+# Note: .pth weights (~54 MB each) are excluded to keep the repo lightweight.
+# Track via Git LFS or host on GitHub Releases / Hugging Face if needed.
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.h5
+* (*).onnx
+
+# --- Reference Papers, Slide Decks, & Scratch Docs ---
+*.pdf
+*.docx
+*.pptx
+~$*
+extracted_*.txt
+Readme.txt
+Ultrasound Data-*.png
+
+# --- Inference Test Outputs ---
+test_output*.png
+output_*.png
+*_vis.png
+
+# --- Python & Virtual Environments ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.Python
+venv/
+.venv/
+env/
+ENV/
+.pytest_cache/
+
+# --- Jupyter Notebooks ---
+.ipynb_checkpoints/
+
+# --- LaTeX Build Artifacts (keep source files in report_template/) ---
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+
+# --- Environment Variables & Secrets ---
+.env
+.env.local
+*.key
+*.pem
+
+# --- IDE & OS Files ---
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini

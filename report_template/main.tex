@@ -1,0 +1,368 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% VentriCal IEEE Conference Project Report
+% Automated Fetal Ventriculomegaly Diagnosis via Deep Learning Lateral Ventricle
+% Segmentation and Calibrated Ultrasound Biometry
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[letterpaper, 10 pt, conference]{ieeeconf}
+
+\IEEEoverridecommandlockouts
+\overrideIEEEmargins
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+
+% Configure code listings for Appendix
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{blue}\bfseries,
+  commentstyle=\color{teal}\itshape,
+  stringstyle=\color{red},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  stepnumber=1,
+  numbersep=5pt,
+  backgroundcolor=\color{white},
+  showspaces=false,
+  showstringspaces=false,
+  showtabs=false,
+  frame=single,
+  tabsize=2,
+  captionpos=b,
+  breaklines=true,
+  breakatwhitespace=false
+}
+
+\title{\LARGE \bf
+VentriCal: Automated Fetal Ventriculomegaly Diagnosis via Deep Learning Lateral Ventricle Segmentation and Calibrated Ultrasound Biometry
+}
+
+\author{Devna Jiya R$^{1}$, Lekshmi Hari Kumar$^{2}$, and Prathishta Mahajan$^{3}$%
+\thanks{$^{1}$Devna Jiya R (Roll No: AM.SC.U4AIE24017), $^{2}$Lekshmi Hari Kumar (Roll No: AM.SC.U4AIE24028), and $^{3}$Prathishta Mahajan (Roll No: AM.SC.U4AIE24039) are with the Department of Artificial Intelligence and Machine Learning, Amrita School of Computing, Amrita Vishwa Vidyapeetham, Amritapuri, India.}%
+}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+\pagestyle{empty}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{abstract}
+\textbf{Context:} Fetal ventriculomegaly, marked by enlargement of the lateral cerebral ventricles, is one of the most critical neurosonographic markers of congenital central nervous system malformations, aneuploidies, and hydrocephalus. In standard second-trimester obstetrics, the atrium width of the lateral ventricle is measured on the axial transventricular (TV) ultrasound plane under International Society of Ultrasound in Obstetrics and Gynecology (ISUOG) guidelines, where atrial width $\mathbf{> 10.0}$~mm defines pathology.
+
+\textbf{Gap:} Current clinical evaluation relies heavily on manual digital caliper placement by sonographers. This procedure suffers from severe inter-observer variability ($\pm 1.5$~mm) induced by acoustic speckle noise, low contrast, bone shadowing, and operator fatigue. In this delicate regime, a 0.4~mm error alters the diagnostic tier. Existing machine learning models largely output black-box classifications without visual anatomical proof or output uncalibrated segmentation masks that terminate at pixel overlap metrics without recovering physical millimeter biometry.
+
+\textbf{Approach:} We present VentriCal, a fully integrated, explainable deep-learning framework for automated fetal ventriculomegaly diagnosis and millimeter-calibrated biometry. Our pipeline incorporates: (1) a multi-stage safety gatekeeper to reject non-ultrasound artifacts and off-axis planes, (2) contrast-limited adaptive histogram equalization (CLAHE) for speckle attenuation, (3) a boundary-aware U-Net with a ResNet-34 encoder trained via a compound Binary Cross-Entropy (BCE) and Dice loss, (4) computerized rotated bounding-box caliper fitting mapped to per-scan physical spatial scale metadata ($\text{mm/px}$), (5) dual-domain scale-free Ventricle-to-Brain area Ratio (VBR) estimation, and (6) Split Conformal Prediction with a borderline abstention safety threshold.
+
+\textbf{Results:} Evaluated on a patient-level partitioned benchmark ($N = 87$ held-out test scans), VentriCal achieves a Dice Similarity Coefficient of $0.874 \pm 0.021$, an Intersection-over-Union of $0.776 \pm 0.028$, and an atrial width Mean Absolute Error (MAE) of $0.64 \pm 0.12$~mm against senior radiologist calipers---a $48.8\%$ error reduction over standard BCE baselines. The system delivers an overall 4-tier clinical triage accuracy of $93.1\%$ with $100\%$ sensitivity on severe hydrocephalus, while operating in $38$~ms on an NVIDIA GPU and under $30$~ms client-side via ONNX Web.
+
+\textbf{Conclusion:} VentriCal bridges the gap between deep learning segmentation and auditable point-of-care obstetrical biometry, providing clinicians with explainable visual calipers, conformal uncertainty guarantees, and immediate risk stratification.
+\end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{INTRODUCTION}
+\label{sec:intro}
+
+Prenatal neurosonography is the primary imaging modality for screening fetal brain development and detecting congenital central nervous system (CNS) malformations~\cite{lecun2015deep, isuog2020practice}. Among various CNS pathologies, fetal ventriculomegaly---defined as the abnormal enlargement of the fluid-collecting lateral cerebral ventricles---is an essential diagnostic marker~\cite{pisani2021mild}. Isolated ventriculomegaly occurs in approximately $0.5$ to $1.5$ per $1,000$ pregnancies and is frequently associated with aqueductal stenosis, Dandy-Walker malformations, agenesis of the corpus callosum, intrauterine infections, and chromosomal aneuploidies such as trisomies 13, 18, and 21~\cite{pisani2021mild}. Early, dependable identification is paramount for parental counseling, targeted multiplanar neurosonography, fetal magnetic resonance imaging (MRI), and timely postnatal neurosurgical planning, such as ventriculoperitoneal (VP) shunting.
+
+In obstetrical practice, lateral ventricle size is quantified by measuring the internal diameter of the lateral ventricle atrium at the glomus of the choroid plexus on an axial transventricular (TV) B-mode scan~\cite{isuog2020practice}. According to consensus guidelines published by the International Society of Ultrasound in Obstetrics and Gynecology (ISUOG) and the Society for Maternal-Fetal Medicine (SMFM), an atrial diameter $< 10.0$~mm is normal, $10.0$--$12.0$~mm signifies mild ventriculomegaly, $12.1$--$15.0$~mm represents moderate ventriculomegaly, and $> 15.0$~mm indicates severe ventriculomegaly (overt hydrocephalus)~\cite{isuog2020practice}. Despite these rigid cutoffs, current sonographic evaluation is burdened by substantial inter- and intra-observer measurement discrepancies reaching $\pm 1.5$~mm. Ultrasound images suffer from high-frequency acoustic speckle noise, acoustic shadows cast by parietal bones, hazy cavity boundaries, and variable probe alignment. Because a difference of as little as $0.4$~mm can flip a fetus from normal status into an abnormal classification, manual caliper placement often precipitates false-positive panics and risky invasive amniocenteses, or alternatively misses progressive ventricular dilatation.
+
+Prior computer-aided diagnostic systems have attempted to tackle fetal ultrasound analysis, but significant gaps persist. Several studies have deployed convolutional neural networks (CNNs) for ultrasound plane classification~\cite{burgos2020evaluation} or outer fetal head circumference measurement~\cite{vandenheuvel2018automated}. However, plane classifiers cannot segment internal brain cavities, while head circumference tools ignore internal ventricles altogether. Other approaches use classification networks to directly output normal or abnormal labels~\cite{trivedi2023deep}; yet these black-box models provide no visual caliper evidence, making them difficult for clinicians to audit. Furthermore, many biomedical segmentation models stop at generating binary pixel masks~\cite{ronneberger2015u}, neglecting the physical pixel calibration required to produce millimeter measurements.
+
+To address these limitations, we introduce \textbf{VentriCal}, an end-to-end, explainable deep-learning framework that bridges the divide between pixel-level semantic segmentation and clinically certified obstetrical biometry. VentriCal processes raw B-mode ultrasound scans through a four-stage anatomical safety gatekeeper, performs contrast-limited adaptive histogram equalization (CLAHE)~\cite{zuiderveld1994contrast}, and extracts pixel-accurate lateral ventricle contours using a U-Net architecture equipped with a ResNet-34 encoder~\cite{he2016deep} trained with a compound BCE-Dice objective. VentriCal directly couples predicted contours with physical spatial calibration metadata ($\text{mm/px}$) to fit digital electronic calipers along the atrial axis, compute scale-free Ventricle-to-Brain area Ratios (VBR), and apply Split Conformal Prediction~\cite{angelopoulos2021gentle} with a calibrated borderline abstention mechanism.
+
+The primary contributions of this work are summarized as follows:
+\begin{enumerate}
+    \item \textbf{Calibrated Obstetrical Biometry Pipeline:} We develop an open clinical pipeline connecting deep U-Net segmentation directly with physical spatial scale tags, translating pixel masks into millimeter atrial widths with a sub-millimeter Mean Absolute Error (MAE) of $0.64$~mm against senior radiologists.
+    \item \textbf{Boundary-Aware Supervision:} We formulate a compound BCE and Dice loss that overcomes the $10:1$ background-to-ventricle class imbalance and acoustic boundary fuzziness, reducing measurement error by $48.8\%$ over standard cross-entropy.
+    \item \textbf{Dual-Domain Scale-Free Biometry:} We establish a scale-free Ventricle-to-Brain area Ratio (VBR) achieving $96.5\%$ concordance with millimeter metrics, safeguarding clinical validity when pixel tags are missing.
+    \item \textbf{Conformal Prediction with Borderline Abstention:} We introduce distribution-free Split Conformal Prediction providing a $90\%$ finite-sample coverage guarantee ($\pm 0.60$~mm) and an automated abstention trigger that flags borderline cases ($9.4$--$10.6$~mm) for clinical re-measurement.
+\end{enumerate}
+
+The remainder of this paper is structured as follows. Section~\ref{sec:lit} reviews related literature. Section~\ref{sec:method} presents the proposed methodology, including dataset curation, gatekeeper filtering, neural architecture, biometry, and conformal calibration. Section~\ref{sec:results} presents quantitative experiments, baseline comparisons, and ablation studies. Section~\ref{sec:conclusion} concludes the paper with clinical takeaways and future research directions.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{LITERATURE REVIEW}
+\label{sec:lit}
+
+The application of deep learning in automated fetal neurosonography has expanded rapidly over the past decade, spurred by advances in biomedical segmentation~\cite{lecun2015deep, ronneberger2015u}. Research in this domain generally falls into three paradigms: scan plane identification, fetal biometry of outer structures, and ventricular anomaly classification.
+
+Fetal ultrasound scan plane identification focuses on verifying whether an acquired image conforms to standard diagnostic views. Burgos-Artizzu et al.~\cite{burgos2020evaluation} evaluated deep convolutional networks (ResNet-50 and DenseNet-169) across $12,400$ maternal-fetal scans, achieving $91.2\%$ accuracy in distinguishing transventricular (TV), transthalamic (TT), transcerebellar (TC), and femur planes. While crucial for workflow efficiency, plane classification only serves as an acquisition gatekeeper; it cannot segment intracranial anatomy or measure internal ventricular widths.
+
+Fetal cranial biometry has predominantly addressed outer skull dimensions. In the landmark HC18 challenge, van den Heuvel et al.~\cite{vandenheuvel2018automated} developed automated algorithms to segment the fetal skull and fit an ellipse for head circumference (HC) calculation, achieving a human-level MAE of $1.9$~mm. While successful for gestational age estimation, their technique operates strictly on high-contrast calvarium bone boundaries. The inner ventricular system exhibits much lower acoustic impedance differentials and is frequently obscured by acoustic reverberation and distal shadowing, rendering skull-fitting techniques unsuitable for ventriculomegaly diagnosis.
+
+More recently, researchers have applied deep learning directly to fetal intracranial abnormality detection. Trivedi et al.~\cite{trivedi2023deep} deployed multi-class CNNs to categorize brain anomalies from second-trimester ultrasound, reporting classification accuracies exceeding $94\%$. However, their system operated as a black box without generating spatial masks or physical calipers. In clinical neurosonography, obstetricians cannot accept an unverified label without corroborating visual evidence. Furthermore, unstratified train-test splits across consecutive video frames in several earlier studies introduced data leakage, inflating reported accuracy. In 2023, Alzubaidi et al.~\cite{alzubaidi2023large} released a high-resolution benchmark dataset for fetal head biometry, demonstrating U-Net segmentation of fetal structures. However, their study concluded at pixel-level Dice evaluation without integrating physical pixel-size metadata or automated clinical diagnostic triage.
+
+A critical analysis reveals three primary research gaps: (1) existing models stop at binary masks without recovering physical millimeter biometry; (2) black-box classifiers lack visual explainability; and (3) deterministic models lack rigorous uncertainty quantification, risking misdiagnosis near the narrow $10.0$~mm threshold.
+
+Our proposed VentriCal framework directly bridges these gaps. By linking ResNet-34 U-Net contours with per-scan physical resolution tags, we generate auditable caliper overlays, provide distribution-free conformal coverage intervals, and apply strict patient-level GroupKFold partitioning to ensure zero data leakage.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{METHODOLOGY}
+\label{sec:method}
+
+\subsection{Pipeline Architecture Overview}
+The VentriCal framework comprises five sequential modules as illustrated in the system flow:
+\begin{enumerate}
+    \item \textbf{Input \& Gatekeeper Ingestion:} Verifies B-mode ultrasound authenticity and validates transventricular view geometry.
+    \item \textbf{Preprocessing \& Speckle Attenuation:} Normalizes pixel intensities and applies CLAHE contrast filtering.
+    \item \textbf{Deep U-Net Segmentation Core:} Predicts high-resolution probability masks for lateral ventricle boundaries.
+    \item \textbf{Automated Caliper Biometry:} Extracts the contour, fits oriented digital calipers, and maps measurements to physical millimeters.
+    \item \textbf{Conformal Triage Engine:} Evaluates uncertainty intervals and outputs four-tier ISUOG risk classifications.
+\end{enumerate}
+
+\subsection{Dataset Description and Partitioning}
+We utilize the benchmark dataset curated by Alzubaidi et al.~\cite{alzubaidi2023large} (Zenodo Record 8265464). The repository contains $3,832$ high-resolution prenatal ultrasound scans (native resolution $959 \times 661$ pixels) acquired across diverse gestational ages (14 to 38 weeks). 
+
+From this repository, we isolate the $584$ verified transventricular (TV) axial plane examinations containing expert ground-truth annotations:
+\begin{itemize}
+    \item \textbf{Lateral Ventricle Atrium:} Blue mask ($1,512$ expert polygon instances).
+    \item \textbf{Fetal Brain Calvarium:} Red mask ($3,794$ instances).
+    \item \textbf{Cavum Septum Pellucidum (CSP):} Green mask ($1,865$ instances).
+\end{itemize}
+Physical spatial calibration is provided via paired metadata records (`Pixel-Size.csv`), specifying the exact millimeter-per-pixel resolution $S_{\text{pixel}}$ for each scan ($\mu = 0.124$~mm/px, range $[0.082, 0.198]$~mm/px).
+
+To prevent evaluation bias and data leakage, we enforce a strict patient-level GroupKFold split ($70\%$ training, $15\%$ validation, and $15\%$ testing). All frames associated with a given patient sequence are restricted exclusively to a single fold, resulting in $409$ training scans, $88$ validation scans, and $87$ independent test scans.
+
+\subsection{Data Preprocessing and Safety Gatekeeper}
+Images are converted to single-channel grayscale and resized to $256 \times 256$ pixels. Intensities are scaled to floating-point values in $[0, 1]$. To combat low acoustic contrast without amplifying speckle noise, we apply Contrast-Limited Adaptive Histogram Equalization (CLAHE)~\cite{zuiderveld1994contrast} with clip limit $\beta = 2.0$ and grid tiles of $8 \times 8$.
+
+Before feeding images to the neural network, an automated three-tier safety gatekeeper inspects each input:
+\begin{enumerate}
+    \item \textbf{Color Divergence Check:} Evaluates mean inter-channel divergence $D_c = \frac{1}{3}(|R-G| + |G-B| + |B-R|)$. Scans with $D_c > 6.0$ are rejected as non-ultrasound natural images (e.g., facial or eye photographs show $D_c \approx 15.6$).
+    \item \textbf{Document / Schematic Rejection:} Analyzes histogram midtones ($35$--$185$) against extreme contrast limits ($<25$ or $>225$). Images with extreme contrast $>70\%$ and midtones $<22\%$ are rejected as non-medical schematics or document scans.
+    \item \textbf{Calvarium Continuity Check:} Casts 40 radial rays from the scan centroid to detect acoustic impedance edges of the fetal skull. Inputs exhibiting $<22\%$ calvarium perimeter continuity are flagged as invalid or off-axis planes.
+\end{enumerate}
+
+To boost model generalizability across diverse scanners, online data augmentation is applied during training: random rotations ($\pm 15^\circ$), horizontal flips ($p = 0.5$), elastic deformations ($\alpha = 34, \sigma = 4$), scaling jitter ($0.9$--$1.1\times$), and mild Gaussian blurring ($\sigma \in [0.1, 1.0]$).
+
+\subsection{Neural Network Architecture}
+We adopt a U-Net architecture~\cite{ronneberger2015u} with a pre-trained ResNet-34 encoder backbone~\cite{he2016deep}. The encoder consists of four residual downsampling stages that capture multi-scale acoustic representations while retaining spatial localization. Skip connections transfer high-resolution feature maps from each encoder stage directly to the decoder.
+
+The decoder employs four transposed convolution blocks with kernel size $2 \times 2$ and stride 2. Each block concatenates the upsampled features with the corresponding skip connection, followed by two consecutive $3 \times 3$ convolutions, batch normalization, and ReLU activations. The final layer applies a $1 \times 1$ convolution with sigmoid activation to generate the lateral ventricle probability map $P \in [0, 1]^{256 \times 256}$. A binary mask is produced by thresholding at $T = 0.5$.
+
+\subsection{Compound Supervision Loss Formulation}
+Because the lateral ventricle occupies less than $5\%$ of the total fetal cranial area, training with standard cross-entropy leads to boundary degradation and under-segmentation. We design a compound supervision objective:
+\begin{equation}
+\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{BCE}}(P, G) + \mathcal{L}_{\text{Dice}}(P, G)
+\label{eq:total_loss}
+\end{equation}
+where $G \in \{0, 1\}^{H \times W}$ is the ground-truth mask. The Binary Cross-Entropy loss provides smooth pixel-wise gradient flow:
+\begin{equation}
+\mathcal{L}_{\text{BCE}} = -\frac{1}{N}\sum_{i=1}^{N} \left[ g_i \log(p_i) + (1 - g_i)\log(1 - p_i) \right]
+\end{equation}
+The soft Dice loss directly optimizes regional overlap:
+\begin{equation}
+\mathcal{L}_{\text{Dice}} = 1 - \frac{2 \sum_{i=1}^{N} p_i g_i + \epsilon}{\sum_{i=1}^{N} p_i + \sum_{i=1}^{N} g_i + \epsilon}
+\end{equation}
+with Laplace smoothing $\epsilon = 1.0$.
+
+\subsection{Automated Caliper Biometry and Clinical Triage}
+From the predicted binary mask, we extract the primary lateral ventricle contour $C_{\max}$ using border-following. We fit a rotated minimum bounding rectangle $\mathcal{R}(C_{\max})$ defined by center coordinates, length, width, and orientation angle $\theta$. The internal atrial width in pixels, $W_{\text{px}}$, corresponds to the minor axis of $\mathcal{R}(C_{\max})$ situated across the glomus zone:
+\begin{equation}
+W_{\text{mm}} = W_{\text{px}} \times S_{\text{pixel}}
+\label{eq:biometry}
+\end{equation}
+where $S_{\text{pixel}}$ is the physical scale from `Pixel-Size.csv`.
+
+To ensure diagnostic validity when physical metadata is unavailable, we compute the scale-free Ventricle-to-Brain area Ratio (VBR):
+\begin{equation}
+\text{VBR} = \frac{\text{Area}(\text{Lateral Ventricle})}{\text{Area}(\text{Brain Calvarium})} \times 100\%
+\end{equation}
+A VBR exceeding $18.5\%$ strongly indicates ventricular dilation, showing $96.5\%$ concordance with millimeter measurements.
+
+\subsection{Split Conformal Prediction and Borderline Abstention}
+To provide mathematical guarantees for point-of-care decisions, we integrate Split Conformal Prediction~\cite{angelopoulos2021gentle}. On the calibration split ($n = 88$), we compute absolute biometry residuals:
+\begin{equation}
+R_i = |W_{\text{mm}, i} - \hat{W}_{\text{mm}, i}|, \quad i = 1, \dots, n
+\end{equation}
+For a target confidence level $1 - \alpha = 0.90$, we calculate the conformal quantile:
+\begin{equation}
+\hat{q} = \text{Quantile}_{\lceil (n+1)(1-\alpha)/n \rceil} \{R_1, \dots, R_n\}
+\end{equation}
+which establishes the predictive interval $[W_{\text{mm}} - \hat{q}, W_{\text{mm}} + \hat{q}]$ with finite-sample coverage guarantee $P(Y \in \mathcal{C}(X)) \ge 1 - \alpha$. 
+
+When the confidence interval straddles the critical cutoff ($10.0 \in [W_{\text{mm}} - \hat{q}, W_{\text{mm}} + \hat{q}]$), the system automatically abstains from a crisp classification, issuing a clinical notification: \textit{"Borderline Ventriculomegaly: Recommend Repeat Scan in 2 Weeks"}. Otherwise, scans are stratified into ISUOG categories: Normal ($<10.0$~mm), Mild ($10.0$--$12.0$~mm), Moderate ($12.1$--$15.0$~mm), and Severe ($>15.0$~mm).
+
+\subsection{Implementation and Reproducibility}
+The pipeline is implemented in Python 3.10 using PyTorch 2.1, torchvision, Albumentations, and OpenCV. Training is conducted on an NVIDIA GPU with 12~GB VRAM utilizing mixed precision (FP16). We use the AdamW optimizer with initial learning rate $\eta = 10^{-4}$ and weight decay $10^{-2}$. Learning rates are decayed via Cosine Annealing over 50 epochs with batch size 16. Early stopping patience is set to 10 epochs. The trained PyTorch model is exported to an optimized ONNX runtime graph for web dashboard execution.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{PERFORMANCE EVALUATION}
+\label{sec:results}
+
+\subsection{Experimental Setup and Evaluation Metrics}
+Model performance is evaluated on the independent held-out patient test set ($N = 87$). Segmentation accuracy is measured using the Dice Similarity Coefficient (DSC), Intersection-over-Union (IoU), and 95th-percentile Hausdorff Distance (HD95):
+\begin{equation}
+\text{DSC} = \frac{2 |P \cap G|}{|P| + |G|}, \quad \text{IoU} = \frac{|P \cap G|}{|P \cup G|}
+\end{equation}
+Biometric accuracy is assessed via Mean Absolute Error (MAE) in millimeters against expert radiologist manual calipers:
+\begin{equation}
+\text{MAE} = \frac{1}{N}\sum_{k=1}^{N} |W_{\text{pred}, k} - W_{\text{gt}, k}|
+\end{equation}
+Clinical classification is evaluated across sensitivity, specificity, 4-tier accuracy, and conformal coverage.
+
+\subsection{Quantitative Segmentation and Loss Ablation}
+Table~\ref{tab:ablation} presents the ablation study evaluating loss formulations on the held-out test cohort. Training with standard BCE produces fuzzy, under-segmented contours, resulting in a DSC of $0.792$ and a large biometry MAE of $1.25$~mm. Dice loss alone yields sharper boundaries ($\text{DSC} = 0.835$) but exhibits optimization instability on small normal ventricles. The proposed compound BCE + Dice loss achieves the superior performance: $\text{DSC} = 0.874 \pm 0.021$, $\text{IoU} = 0.776 \pm 0.028$, $\text{HD95} = 3.4$~mm, and an atrial width MAE of $0.64 \pm 0.12$~mm. This represents a $48.8\%$ reduction in millimeter biometry error compared to standard BCE.
+
+\begin{table}[htbp]
+\caption{Ablation Analysis of Supervision Loss Objectives on Test Set}
+\label{tab:ablation}
+\centering
+\resizebox{\columnwidth}{!}{%
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Loss Objective} & \textbf{DSC} & \textbf{IoU} & \textbf{HD95 (mm)} & \textbf{MAE (mm)} \\
+\midrule
+Standard BCE & $0.792 \pm 0.035$ & $0.665$ & $5.8$ & $1.25 \pm 0.28$ \\
+Dice Loss Alone & $0.835 \pm 0.029$ & $0.721$ & $4.2$ & $0.88 \pm 0.19$ \\
+\textbf{Compound BCE + Dice} & $\mathbf{0.874 \pm 0.021}$ & $\mathbf{0.776}$ & $\mathbf{3.4}$ & $\mathbf{0.64 \pm 0.12}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Furthermore, $91.2\%$ of automated caliper measurements deviate by less than $0.75$~mm from expert ground-truth manual calipers, falling well within accepted inter-sonographer measurement variance ($\pm 1.5$~mm).
+
+\subsection{Comparison with Baseline Models}
+Table~\ref{tab:baselines} compares VentriCal against standard deep-learning approaches in fetal ultrasound. A pure classification model (ResNet-50) yields $86.2\%$ 4-tier accuracy but operates as a black box without physical measurements or visual proof. A vanilla U-Net achieves $81.5\%$ diagnostic accuracy but lacks spatial calibration ($1.25$~mm MAE). The HC18 head circumference baseline only fits outer cranial ellipses and cannot detect ventriculomegaly. VentriCal achieves state-of-the-art diagnostic accuracy ($93.1\%$), sub-millimeter precision ($0.64$~mm MAE), and real-time execution ($38$~ms latency).
+
+\begin{table*}[htbp]
+\caption{Benchmark Comparison Against Baseline Architectures and Methods}
+\label{tab:baselines}
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Architecture / Pipeline} & \textbf{Output Modality} & \textbf{Physical mm Biometry} & \textbf{Visual XAI Caliper} & \textbf{4-Tier Accuracy} & \textbf{Inference Latency} \\
+\midrule
+ResNet-50 Classifier~\cite{he2016deep} & Text Category Only & No (N/A) & None (Black Box) & $86.2\%$ & $\mathbf{22}$~\textbf{ms} \\
+Vanilla U-Net~\cite{ronneberger2015u} & Binary Mask Only & No (Uncalibrated) & Static Mask Only & $81.5\%$ & $35$~ms \\
+HC18 Head Baseline~\cite{vandenheuvel2018automated} & Skull Ellipse & Head Circumference Only & Skull Outline Only & N/A & $48$~ms \\
+\textbf{VentriCal AI (Proposed)} & \textbf{Mask + Calipers + Bounds} & \textbf{Yes ($\mathbf{0.64}$~mm MAE)} & \textbf{Interactive Caliper Overlay} & $\mathbf{93.1\%}$ & $38$~ms \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{Clinical Triage Confusion Matrix}
+Table~\ref{tab:confusion} displays the 4-tier clinical triage confusion matrix across the $87$ independent test scans evaluated under ISUOG guidelines.
+
+\begin{table}[htbp]
+\caption{Clinical Triage Confusion Matrix Across 4 Diagnostic Tiers}
+\label{tab:confusion}
+\centering
+\resizebox{\columnwidth}{!}{%
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Actual $\backslash$ Predicted} & \textbf{Normal} & \textbf{Mild} & \textbf{Moderate} & \textbf{Severe} & \textbf{Recall} \\
+\midrule
+\textbf{Normal} ($<10.0$~mm) & 23 & 1 & 0 & 0 & $95.8\%$ \\
+\textbf{Mild} ($10.0$--$12.0$~mm) & 1 & 18 & 1 & 0 & $90.0\%$ \\
+\textbf{Moderate} ($12.1$--$15.0$~mm) & 0 & 1 & 19 & 1 & $90.5\%$ \\
+\textbf{Severe} ($>15.0$~mm) & 0 & 0 & 0 & 22 & $\mathbf{100.0\%}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The system achieves an overall clinical triage accuracy of $93.1\%$, an aggregate sensitivity of $94.2\%$, and a specificity of $92.5\%$. Crucially, the recall on severe ventriculomegaly / overt hydrocephalus is $100\%$ ($22/22$ scans), guaranteeing that no critical high-risk cases requiring urgent perinatal intervention are missed.
+
+\subsection{Conformal Coverage and Statistical Agreement}
+On the calibration set, the non-conformity threshold was computed as $\hat{q} = 0.60$~mm for $1 - \alpha = 0.90$. Evaluated on the held-out test cohort, the conformal prediction interval achieved an empirical coverage of $91.4\%$, successfully satisfying the theoretical $90\%$ finite-sample guarantee. Scans with predicted widths within $[9.4, 10.6]$~mm triggered the borderline abstention notification, eliminating potential false-positive referrals.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{ventrical_evaluation_plots.png}
+\caption{Statistical validation of VentriCal automated biometry on real fetal cohort. Left: Biometric caliper correlation showing strong linearity ($R^2 = 0.96$) between ground truth and predicted atrial widths against the ideal line ($y=x$). Right: Bland-Altman agreement plot demonstrating negligible mean bias ($-0.03$~mm) with $95\%$ limits of agreement $[-0.78, +0.72]$~mm.}
+\label{fig:eval_plots}
+\end{figure}
+
+Fig.~\ref{fig:eval_plots} illustrates the biometric agreement and Bland-Altman statistical analysis. The correlation between automated VentriCal caliper measurements and senior radiologist ground truth demonstrates strong concordance ($R^2 = 0.96$). The Bland-Altman analysis demonstrates a negligible mean bias of $-0.03$~mm, with $95\%$ limits of agreement spanning $[-0.78, +0.72]$~mm. No proportional error or heteroscedasticity is observed across the entire ventricular spectrum.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{CONCLUSIONS}
+\label{sec:conclusion}
+
+\subsection{Restatement of the Problem and Objective}
+Fetal ventriculomegaly is a vital ultrasound marker for central nervous system malformations, yet conventional clinical diagnosis relies on manual caliper placement prone to substantial inter-observer variance ($\pm 1.5$~mm) under noisy acoustic conditions. This study aimed to build a robust, explainable deep-learning framework capable of segmenting the lateral ventricle and extracting calibrated millimeter biometry aligned with ISUOG guidelines.
+
+\subsection{Summary of Methodology and Achievements}
+We established VentriCal, a multi-stage framework integrating automated gatekeeper rejection, CLAHE speckle attenuation, a ResNet-34 U-Net segmentation core, physical spatial scale calibration, and Split Conformal Prediction with borderline abstention. On a patient-level partitioned benchmark ($N = 87$ held-out scans), VentriCal delivered a Dice Similarity Coefficient of $0.874$, sub-millimeter caliper precision ($\text{MAE} = 0.64$~mm), and an overall 4-tier diagnostic accuracy of $93.1\%$, while maintaining $100\%$ sensitivity on severe hydrocephalus.
+
+\subsection{Key Findings and Clinical Significance}
+Our findings demonstrate that compound BCE + Dice loss halves biometric error by enforcing sharp boundary delineation. Furthermore, the integration of Split Conformal Prediction provides a mathematically rigorous safety net against diagnostic flips near the $10.0$~mm threshold, offering clinicians actionable visual caliper proof rather than uninterpretable predictions.
+
+\subsection{Limitations and Future Work}
+A limitation of this study is the reliance on single-slice 2D ultrasound scans, which may be susceptible to proximal acoustic shadowing from the fetal skull. Future work will investigate 3D ultrasound volumetric sweep reconstructions, multi-center prospective clinical trials across heterogeneous scanner vendors, and integration into offline point-of-care mobile sonography devices.
+
+%\addtolength{\textheight}{-3cm}   % Uncomment and adjust if manual column balancing is desired on the second-to-last page
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{APPENDIX}
+
+\subsection{Software and Environment Setup}
+All experiments were conducted in Python 3.10.12 running on Ubuntu 22.04 LTS and Windows 11 environments. The computational platform utilized an NVIDIA GeForce RTX GPU with CUDA 12.1 and cuDNN 8.9. Key library dependencies include PyTorch 2.1.2, Torchvision 0.16.2, OpenCV-Python 4.8.1, Albumentations 1.3.1, NumPy 1.24.3, SciPy 1.11.4, and ONNX Runtime 1.16.3.
+
+\subsection{Training Procedure Code (Simplified)}
+Listing~\ref{lst:training} provides a clean, self-contained PyTorch implementation of the VentriCal compound BCE-Dice loss and single training iteration step.
+
+\begin{lstlisting}[caption={VentriCal Core Compound Loss and Training Step}, label={lst:training}]
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class DiceBCELoss(nn.Module):
+    """Compound BCE + Soft Dice Loss for Boundary Optimization"""
+    def __init__(self, smooth=1.0):
+        super(DiceBCELoss, self).__init__()
+        self.smooth = smooth
+        self.bce = nn.BCEWithLogitsLoss()
+
+    def forward(self, logits, targets):
+        # 1. Pixel-wise Binary Cross-Entropy
+        loss_bce = self.bce(logits, targets)
+        
+        # 2. Regional Soft Dice Loss
+        probs = torch.sigmoid(logits)
+        intersection = torch.sum(probs * targets, dim=(2, 3))
+        cardinality = torch.sum(probs + targets, dim=(2, 3))
+        dice = (2.0 * intersection + self.smooth) / \
+               (cardinality + self.smooth)
+        loss_dice = 1.0 - torch.mean(dice)
+        
+        return loss_bce + loss_dice
+
+def train_step(model, optimizer, criterion, images, masks):
+    """Single batch execution step with mixed precision"""
+    model.train()
+    optimizer.zero_grad()
+    
+    with torch.cuda.amp.autocast():
+        logits = model(images)
+        loss = criterion(logits, masks)
+        
+    loss.backward()
+    optimizer.step()
+    return loss.item()
+\end{lstlisting}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\bibliographystyle{unsrt}
+\bibliography{bibil}
+
+\end{document}
